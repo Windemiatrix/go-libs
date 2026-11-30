@@ -10,6 +10,7 @@ go-libs — библиотеки Windemiatrix на Go для разных зад
 
 | Библиотека | Что делает |
 |---|---|
+| [cliout](cliout/README.md) | Пишет результат программы командной строки текстом, таблицей, JSON или YAML. |
 | [osxphotos](osxphotos/README.md) | Читает данные приложения «Фото» на macOS и меняет их через PhotoKit — порт части [osxphotos](https://github.com/RhetTbull/osxphotos) на Go. |
 
 ## Подключение

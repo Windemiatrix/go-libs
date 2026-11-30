@@ -10,6 +10,7 @@ go-libs is a set of Go libraries by Windemiatrix for different tasks. Each libra
 
 | Library | What it does |
 |---|---|
+| [cliout](cliout/README.en.md) | Writes the result of a command line program as text, a table, JSON or YAML. |
 | [osxphotos](osxphotos/README.en.md) | Reads the data of the macOS Photos app and changes it through PhotoKit — a Go port of part of [osxphotos](https://github.com/RhetTbull/osxphotos). |
 
 ## Installation
