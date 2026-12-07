@@ -54,7 +54,8 @@ if [[ "$last" != "$latest" ]]; then
   exit 1
 fi
 range="${last:+$last..}HEAD"
-if [[ -z "$(titles .)" ]]; then
+# A major release is asked for by hand: it may come with no new commits.
+if [[ "$bump" != major && -z "$(titles .)" ]]; then
   echo "No changes in $module/ since ${last:-the beginning}: nothing to release"
   exit 0
 fi
@@ -63,6 +64,11 @@ if [[ -n "$last" ]]; then
   tag="$(make -s --no-print-directory next-version MODULE="$module" BUMP="$bump")"
 else
   tag="$module/v0.1.0"
+fi
+# v2 and later need a /vN module path, which a manual run cannot add.
+if [[ "$bump" == major && "$tag" != "$module/v1.0.0" ]]; then
+  echo "error: a manual major release is only $module/v1.0.0, not '$tag'" >&2
+  exit 1
 fi
 # The tag rulesets forbid deleting or moving a tag: a wrong name would stay.
 if ! [[ "$tag" =~ ^"$module"/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
