@@ -12,7 +12,7 @@ Run `go get github.com/Windemiatrix/go-libs/cliout@latest`. Requires Go 1.26 or 
 
 ## Writing a result
 
-Describe the result with a struct that has `json` and `yaml` tags. Add a `Document()` method: it lays the result out for people. `Write` writes the result in the format you need.
+Describe the result with a struct that has `json` and `yaml` tags. Add a `Document() cliout.Document` method: it lays the result out for people. A type with this method implements the `cliout.Tabler` interface, `interface { Document() cliout.Document }`. `Write` writes the result in the format you need.
 
 ```go
 package main
@@ -84,7 +84,36 @@ sync.deletes  12    must be true or false
 lang          3     unknown language
 ```
 
-Parse the format name from the flag like this. An unknown name gives an error that `errors.Is(err, cliout.ErrUnknownFormat)` recognizes.
+The same `r` in other formats. `cliout.FormatJSON` writes it by its `json` tags and does not escape `&`, `<` and `>`. The full `json` output is in [example_formats_test.go](example_formats_test.go). Every line of output, the last one included, ends with a line feed. The output of `cliout.FormatText` and `cliout.FormatYAML`, in that order:
+
+```text
+Config check
+File: config.yaml
+Status: 2 errors & 0 warnings
+
+Problems
+Key: sync.deletes
+Line: 12
+Problem: must be true or false
+
+Key: lang
+Line: 3
+Problem: unknown language
+```
+
+```yaml
+file: config.yaml
+status: 2 errors & 0 warnings
+problems:
+  - key: sync.deletes
+    line: 12
+    text: must be true or false
+  - key: lang
+    line: 3
+    text: unknown language
+```
+
+Parse the format name from the flag like this. The name must match exactly, in lower case. An unknown name gives an error that `errors.Is(err, cliout.ErrUnknownFormat)` recognizes. The API has no list of names: write the list for the flag help yourself. The code below is a fragment: add the `errors` and `fmt` imports.
 
 ```go
 f, err := cliout.ParseFormat("table")
@@ -105,20 +134,20 @@ cliout: unknown format "xml"
 
 ## Formats
 
-| Format | What it writes | Needs `Document()` |
-|---|---|---|
-| `text` | A title, lines `Key: Value`, table rows cell by cell | yes |
-| `table` | The same, but tables are aligned by column | yes |
-| `json` | The value by its `json` tags, indented by 2 spaces | no |
-| `yaml` | The value by its `yaml` tags, indented by 2 spaces | no |
+| Format | Constant | What it writes | Needs `Document()` |
+|---|---|---|---|
+| `text` | `cliout.FormatText` | A title, lines `Key: Value`, table rows cell by cell | yes |
+| `table` | `cliout.FormatTable` | The same, but tables are aligned by column | yes |
+| `json` | `cliout.FormatJSON` | The value by its `json` tags, indented by 2 spaces | no |
+| `yaml` | `cliout.FormatYAML` | The value by its `yaml` tags, indented by 2 spaces | no |
 
-For `text` and `table` without `Document()`, `Write` returns `ErrNotTabler`. A table row with an extra or a missing cell is also an error. The zero `Format` is not a format.
+For `text` and `table` the value must implement `Tabler`, or `Write` returns `ErrNotTabler`. `Document`, `Field` and `Table` have no required fields; an empty `Title` is not written. `Value` and table cells are strings, so convert numbers yourself. Each row in `Rows` has as many cells as `Columns`, or `Write` returns an error. `Write` accepts a value or a pointer; if `Document()` is declared on `*T`, pass a pointer. The zero `Format` is not a format.
 
 `Write` calls `w.Write` once. On an error it writes nothing, so half a document never reaches stdout.
 
 ## Escaping
 
-In `text` and `table`, the library replaces dangerous characters with `\uXXXX` in lower-case digits. Then an untrusted value cannot move the cursor, change colors, break a line or reorder it. These are replaced:
+In `text` and `table`, the library replaces dangerous characters with `\uXXXX` in lower-case digits. This applies to every string of a `Document`: titles, keys, values, columns and cells. Then an untrusted value cannot move the cursor, change colors, break a line or reorder it. These are replaced:
 
 - the control characters C0, DEL and C1, including ESC, line feed and tab;
 - the bidirectional controls U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069;
