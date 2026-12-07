@@ -16,9 +16,10 @@ on:
   workflow_dispatch:
     inputs:
       major:
-        description: "Release osxphotos/v1.0.0 (the move from 0.x is never made by a PR title)"
-        type: boolean
-        default: false
+        description: "Release <module>/v1.0.0 of the chosen module (the move from 0.x is never made by a PR title)"
+        type: choice
+        options: [none, osxphotos, cliout]
+        default: none
 
 permissions: {}
 
@@ -72,12 +73,19 @@ jobs:
           cache: false
       # The release binary instead of "go run": building golangci-lint from
       # source took most of the job.
-      - name: Lint
+      - name: Lint osxphotos
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          # Bump together with GOLANGCI_LINT_VERSION in the Makefile.
+          # Bump together with GOLANGCI_LINT_VERSION in the Makefile and in the
+          # step below.
           version: v2.15.0
           working-directory: osxphotos
+          skip-cache: true
+      - name: Lint cliout
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: cliout
           skip-cache: true
       - name: Vet
         run: make vet
@@ -95,6 +103,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The release preview reads the tags and the history of main.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -105,6 +115,13 @@ jobs:
       # shellcheck is preinstalled on the Ubuntu runner.
       - name: Shell scripts
         run: make lint-sh
+      # The release script runs only after a merge and its tag cannot be taken
+      # back, so every PR previews it. The previews run the code of the PR, so
+      # this job keeps a read-only token and never gets GH_TOKEN.
+      - name: Release preview, osxphotos
+        run: make release-preview MODULE=osxphotos
+      - name: Release preview, cliout
+        run: make release-preview MODULE=cliout
 
   deps:
     if: github.event_name == 'pull_request'
@@ -155,21 +172,27 @@ jobs:
           printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           printf '%s' "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' >/dev/null
 
-  # The notes are the PR titles, grouped like those of photosync: GoReleaser
-  # cannot release tags with a prefix without Pro. The GitHub Release creates
-  # the tag on the tested commit. No caches: they could be poisoned.
+  # The GitHub Release creates the tag on the tested commit. No caches: they
+  # could be poisoned.
   release:
     needs: [ci-ok]
-    # A manual run without "major" is a check (govulncheck), not a release.
+    # A manual run with major "none" is a check (govulncheck), not a release.
     # !cancelled(): without a status function GitHub adds success(), which is
     # false when any job before ci-ok was skipped (the tests on a push).
     if: >-
       !cancelled() && needs.ci-ok.result == 'success' && github.ref == 'refs/heads/main'
-      && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.major))
+      && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.major != 'none'))
+    strategy:
+      # A failed release of one module must not hold back the other.
+      fail-fast: false
+      matrix:
+        module: [osxphotos, cliout]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      MODULE: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,52 +200,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: osxphotos/go.mod
+          go-version-file: ${{ matrix.module }}/go.mod
           cache: false
       - name: govulncheck
-        run: make vuln
+        run: make "vuln-$MODULE"
+      # The script, not a make target: publishing is for this job only; make
+      # release-preview runs the same script without PUBLISH.
       - name: Release and Go proxy warm-up
         env:
-          BUMP: ${{ inputs.major && 'major' || 'next' }}
+          BUMP: ${{ inputs.major == matrix.module && 'major' || 'next' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          titles() {
-            git log --reverse --format='- %s' "$range" -- osxphotos/ | grep "$@" || true
-          }
-
-          section() {
-            local items
-            items="$(titles "${@:2}")"
-            if [[ -n "$items" ]]; then
-              printf '## %s\n\n%s\n\n' "$1" "$items"
-            fi
-          }
-
-          last="$(git describe --tags --abbrev=0 --match 'osxphotos/v*' 2>/dev/null || true)"
-          range="${last:+$last..}HEAD"
-          if [[ -z "$(titles .)" ]]; then
-            echo "No changes in osxphotos/ since ${last:-the beginning}: nothing to release"
-            exit 0
-          fi
-          # svu needs a previous tag, so the first release is named here.
-          if [[ -n "$last" ]]; then
-            tag="$(make -s next-version BUMP="$BUMP")"
-          else
-            tag=osxphotos/v0.1.0
-          fi
-
-          breaking='^- [a-z]+\([^)]*\)!:'
-          {
-            section "Breaking changes" -E "$breaking"
-            section "Features" -E '^- feat\([^)]*\):'
-            section "Bug fixes" -E '^- fix\([^)]*\):'
-            section "Documentation" -E '^- docs\([^)]*\):'
-            section "Other" -vE "$breaking"'|^- (feat|fix|docs)\([^)]*\):'
-          } >"$RUNNER_TEMP/notes.md"
-
-          echo "Release $tag"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
-          GOPROXY=https://proxy.golang.org go list -m "github.com/Windemiatrix/go-libs/osxphotos@${tag#osxphotos/}"
+          PUBLISH: "1"
+        run: bash scripts/release.sh

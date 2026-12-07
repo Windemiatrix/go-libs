@@ -60,7 +60,7 @@ Public history cannot be undone: forks and archives keep whatever once reached t
 - your Photos libraries and any copies or exports of them, names of your albums, paths, UUIDs and GUIDs, exact counts from your library;
 - passwords and tokens.
 
-`testdata/` holds only `database/Photos.sqlite` (and its `-wal`) and the search databases `database/search/psi.sqlite` and `leo.sqlite` (and their `-wal`) of test libraries with a verified license, and synthetic fragments; images are not copied. `testdata/` lies outside the module directory and is not part of the module zip; the `osxphotos/` directory goes into the zip whole, so no test data is put there. Reference files are never edited by hand: a separate manual workflow generates them from a pinned osxphotos version.
+`testdata/` holds only `database/Photos.sqlite` (and its `-wal`) and the search databases `database/search/psi.sqlite` and `leo.sqlite` (and their `-wal`) of test libraries with a verified license, and synthetic fragments; images are not copied. `testdata/` lies outside the module directories and is not part of the module zip. The module directory (`osxphotos/`, `cliout/`) goes into the zip whole, so no test data is put there. Reference files are never edited by hand: a separate manual workflow generates them from a pinned osxphotos version.
 
 Tests and documents use generic examples: `IMG_0001.HEIC`, `2024/05-01 - Holidays`, `user@example.com`. Optional: run `gitleaks` and a personal list of forbidden strings, kept outside the repository, before committing.
 
@@ -68,7 +68,7 @@ A Photos schema for a new macOS version is not added blindly: without a test lib
 
 ## Tests
 
-- `make cover` runs the tests with `-race` and the coverage threshold of 80%.
+- `make cover` runs the tests of each module with `-race` and the coverage threshold of 80% for each module. One module: `make cover-<module>`, for example `make cover-cliout`.
 - Reference comparison: the output of `Open` is compared with osxphotos results (by UUID) on its test libraries and on the synthetic database. Known divergences are recorded with reasons in `testdata/golden/divergences.json`.
 - The latest osxphotos: the manual `upstream-check` workflow builds the reference data with the latest version on PyPI, runs the module tests on it and, when they differ or the reference data cannot be built, opens as github-actions[bot] the issue `osxphotos <version>: the port differs from upstream` (or comments on its open one). It changes neither the port nor the reference data in the repository: the update goes the usual way, through a PR.
 - Schemas: range boundaries and the gaps between them; every column that is read exists in the DDL of its schema.
@@ -81,14 +81,14 @@ Tests of the future `photokit` that modify a library (tag `photokit_live`) will 
 ## External contributors
 
 - CI for a PR from a fork runs after the maintainer approves it.
-- Explain in the description any PR that changes `.github/`, `scripts/`, `Makefile`, `.svu.yml`, `go.mod` or `go.sum`: the maintainer checks that it does not weaken the checks.
+- Explain in the description any PR that changes `.github/`, `scripts/`, `Makefile`, `.svu.*.yml`, `go.mod` or `go.sum`: the maintainer checks that it does not weaken the checks.
 - Building on macOS will be needed for `photokit` (cgo); the rest of the code builds and is checked on Linux too.
 
 ## Releases (for the maintainer)
 
-A release comes out by itself after every merged PR that changed `osxphotos/`. Once CI on the commit in `main` is green, the `release` job of `ci.yml` computes the version, runs `govulncheck`, publishes the GitHub Release (which creates the tag `osxphotos/vX.Y.Z` on that commit) and warms up the Go proxy.
+Each module (`osxphotos`, `cliout`) is released separately, with its own tag `<module>/vX.Y.Z`. A release of a module comes out by itself after every merged PR that changed the module directory. The `release` job of `ci.yml` releases it once CI on the commit in `main` is green. For each module the job runs `govulncheck`, then `scripts/release.sh`. The script computes the version, publishes the GitHub Release tagging that commit and warms up the Go proxy. A failed release of one module does not stop the other.
 
-The version is computed, not assigned: [svu](https://github.com/caarlos0/svu) takes the titles of the commits on `main` that changed `osxphotos/`, since the last tag `osxphotos/vX.Y.Z`, with the rules in `.svu.yml`. `make next-version` shows the next one.
+The version is computed, not assigned, by [svu](https://github.com/caarlos0/svu). It takes the titles of the commits on `main` that changed the module directory since the last tag of the module. The rules are in `.svu.<module>.yml`. The first release of a module is `<module>/v0.1.0`. Once the module has a tag, `make next-version MODULE=<module>` shows the next version. `make release-preview MODULE=<module>` prints the tag, the notes and the release commands, publishing nothing. It also says when there is nothing to release. CI runs it in every PR; there it sees the commits of the branch, not the future squash title.
 
 | Titles since the last tag | before `1.0.0` | after `1.0.0` |
 |---|---|---|
@@ -96,8 +96,8 @@ The version is computed, not assigned: [svu](https://github.com/caarlos0/svu) ta
 | otherwise there is a `feat(scope):` | minor | minor |
 | otherwise any other type, or a title outside the rule | patch | patch |
 
-A PR that did not change `osxphotos/` releases nothing. The move to `1.0.0` is not derived from titles: the maintainer releases it by running `ci.yml` by hand (Run workflow) with the `major` flag. From version 2 the module path in `osxphotos/go.mod` gets the `/vN` suffix: the same PR with `!` changes it; nothing checks it automatically.
+A PR that did not change the module directory does not release that module. The move to `1.0.0` is not derived from titles: the maintainer releases it by running `ci.yml` by hand (Run workflow). The module is chosen in the `major` field. From version 2 the module path in `<module>/go.mod` gets the `/vN` suffix: the same PR with `!` changes it; nothing checks it automatically.
 
-The release notes are the same PR titles with the ` (#N)` suffix between two tags, in sections: Breaking changes, Features, Bug fixes, Documentation, Other. They are in English only and are not translated by hand. There is no `CHANGELOG.md`.
+The release notes are the titles of the PRs that changed the module directory between two tags of the module. Each title ends with ` (#N)`; the sections of the notes: Breaking changes, Features, Bug fixes, Documentation, Other. They are in English only and are not translated by hand. There is no `CHANGELOG.md`.
 
 A published tag is never moved: the Go proxy caches the module version. A faulty version is superseded by the next one together with a `retract` directive.

@@ -24,7 +24,7 @@ The boundary is an allowlist, not a denylist: any prohibition can be bypassed wi
 - `gh workflow run`;
 - `git tag`.
 
-Reaching the same result another way (a direct GitHub API request, another client, changing repository settings) needs the same confirmation. Only the maintainer merges PRs, and a merge releases. Module tags (`osxphotos/vX.Y.Z`) are immutable: the Go proxy caches a published version.
+Reaching the same result another way (a direct GitHub API request, another client, changing repository settings) needs the same confirmation. Only the maintainer merges PRs, and a merge releases. Module tags (`osxphotos/vX.Y.Z`, `cliout/vX.Y.Z`) are immutable: the Go proxy caches a published version.
 
 ## Workflow
 
@@ -33,13 +33,15 @@ Reaching the same result another way (a direct GitHub API request, another clien
 3. `make test` (every check, the linter included) is green locally → push the branch (with the maintainer's confirmation) → `gh pr create --head <branch>`.
 4. The PR title becomes the commit title on `main`: `<type>(<scope>)[!]: <description>`, English, printable ASCII only, at most 70 characters, no `#<number>`. `!` after the scope marks an incompatible change of the public API: it decides the next version, and a mistake in it changes the release number.
 5. Code, comments, commits and PR titles are in English; documents are in Russian and English at the same time, with the same meaning.
-6. A new direct dependency, and any change to `.github/`, `scripts/`, `Makefile`, `.svu.yml`, `go.mod`, `go.sum`, goes in its own PR with an explanation in the description: the maintainer checks that the CI checks are not weakened.
+6. A new direct dependency, and any change to `.github/`, `scripts/`, `Makefile`, `.svu.*.yml`, `go.mod`, `go.sum`, goes in its own PR with an explanation in the description: the maintainer checks that the CI checks are not weakened.
 
 ## Releases
 
-- A release comes out by itself after a merged PR that changed `osxphotos/` (the `release` job of `ci.yml`). svu computes the version from PR titles (`.svu.yml`: `!` is an incompatible change, `feat` a new feature, anything else a fix). An agent does not create tags and does not call `gh release` or `gh workflow run`.
+- A release of a module comes out by itself after a merged PR that changed the module directory (`osxphotos/`, `cliout/`). The `release` job of `ci.yml` releases each module separately with `scripts/release.sh`. svu computes the version from PR titles (`.svu.<module>.yml`: `!` is an incompatible change, `feat` a new feature, anything else a fix). An agent does not create tags and does not call `gh release` or `gh workflow run`.
+- `scripts/release.sh` releases only with `PUBLISH=1`, which the `release` job sets. An agent never sets `PUBLISH`, neither for the script nor for `make`.
 - The release notes are built by the same job from PR titles. `CHANGELOG.md` is not kept and is not created; the commit body and `BREAKING CHANGE:` are not used.
-- Changes to the `release` job and `.svu.yml` go in their own PR, like any change to `.github/` (item 6 above): a mistake in them shows only at release time, and a tag is immutable.
+- Changes to the `release` job, `scripts/release.sh` and `.svu.*.yml` go in their own PR, like any change to `.github/` (item 6 above). A tag is immutable, and the release commands run only after the merge.
+- `make release-preview MODULE=<module>` prints the tag, the notes and the release commands of the module, publishing nothing. CI runs it in every PR.
 
 ## Code structure
 

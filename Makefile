@@ -4,6 +4,8 @@ GOVULNCHECK_VERSION ?= v1.9.0
 SHFMT_VERSION ?= v3.14.1
 SVU_VERSION ?= v3.4.1
 
+MODULES := osxphotos cliout
+
 # Not "?=": the environment must not lower it.
 COVERAGE_MIN := 80
 
@@ -16,21 +18,28 @@ help: ## Display this help.
 .PHONY: test
 test: mod vet cover lint lint-sh cross-build check-repo ## Run every check (before a PR)
 
-.PHONY: mod
-mod: ## go.mod is tidy and the modules match go.sum
-	go -C osxphotos mod tidy -diff
-	go -C osxphotos mod verify
+# The per-module targets are static pattern rules in .PHONY: a file named like
+# a target must not skip the recipe, and a name outside MODULES has no rule.
+# One rule per module, not a shell loop: a loop returns the status of its last
+# module and hides a red first one.
+.PHONY: mod $(MODULES:%=mod-%)
+mod: $(MODULES:%=mod-%) ## go.mod is tidy and the modules match go.sum
+$(MODULES:%=mod-%): mod-%:
+	go -C $* mod tidy -diff
+	go -C $* mod verify
 
 # photokit_live files change a real library and never run in CI; vet keeps them compiling.
 .PHONY: vet
 vet: ## go vet
 	go -C osxphotos vet -tags difflocal,photokit_live ./...
+	go -C cliout vet ./...
 
-.PHONY: cover
-cover: ## Tests with the race detector and the coverage threshold
-	go -C osxphotos test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
-	@pct=$$(go -C osxphotos tool cover -func=coverage.out | tail -n 1 | tr -dc '0-9.'); \
-	echo "coverage: $$pct% (minimum $(COVERAGE_MIN)%)"; \
+.PHONY: cover $(MODULES:%=cover-%)
+cover: $(MODULES:%=cover-%) ## Tests with the race detector and the coverage threshold of each module
+$(MODULES:%=cover-%): cover-%:
+	go -C $* test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+	@pct=$$(go -C $* tool cover -func=coverage.out | tail -n 1 | tr -dc '0-9.'); \
+	echo "$*: coverage $$pct% (minimum $(COVERAGE_MIN)%)"; \
 	test "$${pct%.*}" -ge $(COVERAGE_MIN)
 
 # cgo is off by default when cross-compiling; without it the stub is built.
@@ -38,9 +47,10 @@ cover: ## Tests with the race detector and the coverage threshold
 cross-build: ## cgo build for amd64 (macOS)
 	CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" go -C osxphotos build ./...
 
-.PHONY: lint
-lint: ## Run golangci-lint
-	go -C osxphotos run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
+.PHONY: lint $(MODULES:%=lint-%)
+lint: $(MODULES:%=lint-%) ## Run golangci-lint
+$(MODULES:%=lint-%): lint-%:
+	go -C $* run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
 
 .PHONY: lint-sh
 lint-sh: ## shellcheck and the shfmt format check of scripts/ (needs shellcheck installed)
@@ -49,7 +59,7 @@ lint-sh: ## shellcheck and the shfmt format check of scripts/ (needs shellcheck 
 
 .PHONY: fmt
 fmt: ## Format the code and the scripts
-	gofmt -s -w osxphotos
+	gofmt -s -w $(MODULES)
 	go run mvdan.cc/sh/v3/cmd/shfmt@$(SHFMT_VERSION) -w -i 2 -ci scripts
 
 ##@ Checks
@@ -59,9 +69,10 @@ check-repo: ## Repository hygiene checks and actionlint
 	bash scripts/check-repo.sh
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 
-.PHONY: vuln
-vuln: ## Known vulnerabilities in dependencies (not in "make test")
-	go -C osxphotos run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+.PHONY: vuln $(MODULES:%=vuln-%)
+vuln: $(MODULES:%=vuln-%) ## Known vulnerabilities in dependencies (not in "make test")
+$(MODULES:%=vuln-%): vuln-%:
+	go -C $* run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 ##@ Reference data
 
@@ -107,5 +118,11 @@ pr-title: ## PR_TITLE follows the title convention (make pr-title PR_TITLE='...'
 BUMP ?= next
 
 .PHONY: next-version
-next-version: ## The version that the next merge to main releases (svu, .svu.yml; needs a tag)
-	@go run github.com/caarlos0/svu/v3@$(SVU_VERSION) $(BUMP)
+next-version: ## The version that the next merge to main releases for MODULE (needs a tag of the module)
+	$(if $(wildcard .svu.$(MODULE).yml),,$(error next-version: set MODULE to one of: $(MODULES)))
+	$(if $(filter next major,$(BUMP)),,$(error next-version: BUMP must be next or major))
+	@go run github.com/caarlos0/svu/v3@$(SVU_VERSION) $(BUMP) --config .svu.$(MODULE).yml
+
+.PHONY: release-preview
+release-preview: ## The tag, notes and commands that the next merge to main releases for MODULE
+	@bash scripts/release.sh

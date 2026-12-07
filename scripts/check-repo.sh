@@ -7,14 +7,14 @@
 #         each failure is printed as "FAIL: ..." on stderr.
 set -euo pipefail
 
-module_dir="osxphotos"
+modules=(osxphotos cliout)
 
 # The Go language version in go.mod must not be newer than this minor version.
 # Raise it deliberately: a newer version forces every user of the library to
 # upgrade Go.
 max_go_minor=27
 
-cgo_allowed_dir="$module_dir/photokit/"
+cgo_allowed_dir="osxphotos/photokit/"
 
 spike_build_tag_re='^//go:build.*[[:space:](&|]spike([[:space:])&|]|$)|^// \+build.*[[:space:]]spike'
 cgo_import_re='^import "C"$|^[[:space:]]+"C"$'
@@ -31,8 +31,8 @@ fail() {
 
 # pkg.go.dev and the module zip only see the module directory.
 check_module_license() {
-  if ! cmp LICENSE "$module_dir/LICENSE"; then
-    fail "$module_dir/LICENSE must be an exact copy of LICENSE"
+  if ! cmp LICENSE "$1/LICENSE"; then
+    fail "$1/LICENSE must be an exact copy of LICENSE"
   fi
 }
 
@@ -41,10 +41,10 @@ check_module_license() {
 # to follow.
 check_upstream_version() {
   local upstream_version golden_version
-  upstream_version="$(sed -n 's/^Upstream version: \([0-9][0-9.]*\)[[:space:]]*$/\1/p' "$module_dir/UPSTREAM.md")"
+  upstream_version="$(sed -n 's/^Upstream version: \([0-9][0-9.]*\)[[:space:]]*$/\1/p' osxphotos/UPSTREAM.md)"
   golden_version="$(sed -n 's/^osxphotos==\([0-9][0-9.]*\)[[:space:]]*$/\1/p' tools/golden/requirements.txt)"
   if [[ -z "$upstream_version" || "$upstream_version" != "$golden_version" ]]; then
-    fail "version in $module_dir/UPSTREAM.md ('$upstream_version') must equal the one in tools/golden/requirements.txt ('$golden_version')"
+    fail "version in osxphotos/UPSTREAM.md ('$upstream_version') must equal the one in tools/golden/requirements.txt ('$golden_version')"
   fi
 }
 
@@ -58,10 +58,13 @@ check_no_spike_code() {
   fi
 }
 
-check_no_dependency_overrides() {
-  if grep -nE '^[[:space:]]*replace([[:space:](]|$)' "$module_dir/go.mod"; then
-    fail "$module_dir/go.mod must not contain replace directives"
+check_no_replace() {
+  if grep -nE '^[[:space:]]*replace([[:space:](]|$)' "$1/go.mod"; then
+    fail "$1/go.mod must not contain replace directives"
   fi
+}
+
+check_no_go_work() {
   if git ls-files | grep -E '(^|/)go\.work(\.sum)?$'; then
     fail "go.work must not be committed"
   fi
@@ -69,13 +72,24 @@ check_no_dependency_overrides() {
 
 check_go_version() {
   local go_version go_minor=""
-  go_version="$(awk '$1 == "go" { print $2; exit }' "$module_dir/go.mod")"
+  go_version="$(awk '$1 == "go" { print $2; exit }' "$1/go.mod")"
   if [[ "$go_version" =~ $go_version_re ]]; then
     go_minor="${BASH_REMATCH[1]}"
   fi
   if [[ -z "$go_minor" ]] || ((go_minor > max_go_minor)); then
-    fail "$module_dir/go.mod has 'go $go_version', expected 1.$max_go_minor or older"
+    fail "$1/go.mod has 'go $go_version', expected 1.$max_go_minor or older"
   fi
+}
+
+# CI installs one Go, from osxphotos/go.mod, for the jobs that check every module.
+check_same_go() {
+  local first module
+  first="$(awk '$1 == "go" || $1 == "toolchain"' "${modules[0]}/go.mod")"
+  for module in "${modules[@]:1}"; do
+    if [[ "$(awk '$1 == "go" || $1 == "toolchain"' "$module/go.mod")" != "$first" ]]; then
+      fail "$module/go.mod: the go and toolchain lines must equal those of ${modules[0]}/go.mod"
+    fi
+  done
 }
 
 check_cgo_only_where_allowed() {
@@ -108,11 +122,15 @@ run_self_tests() {
   bash scripts/check-pr-title-test.sh || failed=1
 }
 
-check_module_license
+for module in "${modules[@]}"; do
+  check_module_license "$module"
+  check_no_replace "$module"
+  check_go_version "$module"
+done
+check_same_go
 check_upstream_version
 check_no_spike_code
-check_no_dependency_overrides
-check_go_version
+check_no_go_work
 check_cgo_only_where_allowed
 check_actions_pinned
 check_checkouts_drop_credentials

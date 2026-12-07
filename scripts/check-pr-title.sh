@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The title of a PR becomes the title of its squash commit on main, and the
 # release job of ci.yml computes the next version from those titles
-# (.svu.yml), so a bad title is stopped before the merge.
+# (.svu.<module>.yml), so a bad title is stopped before the merge.
 #
 # Input:  the title as the first argument, otherwise the PR_TITLE variable. CI
 #         passes it through the environment, never through ${{ }} inside a run
